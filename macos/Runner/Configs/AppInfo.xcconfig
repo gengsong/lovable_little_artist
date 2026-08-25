@@ -8,7 +8,7 @@
 PRODUCT_NAME = lovable_little_artist
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.example.lovableLittleArtist
+PRODUCT_BUNDLE_IDENTIFIER = com.lovablelittleartist.app
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.example. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Lovable Little Artist. All rights reserved.

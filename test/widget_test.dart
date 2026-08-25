@@ -1,10 +1,55 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lovable_little_artist/local_artist_store.dart';
-import 'package:lovable_little_artist/main.dart';
+import 'package:lovable_little_artist/app/app.dart';
+import 'package:lovable_little_artist/app/widgets/studio_nav.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  /// Smallest valid 1x1 PNG. Placeholder bytes would decode-fail and surface as
+  /// unexpected test exceptions once the gallery renders the thumbnail.
+  final onePixelPng = Uint8List.fromList(const [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, //
+    1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, //
+    65, 84, 120, 156, 99, 248, 127, 102, 38, 0, 5, 50, 2, 101, 255, 53, 134, //
+    54, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+
+  /// Seeds one saved drawing whose replay payload carries per-point timing,
+  /// which is what unlocks the growth report.
+  StoredArtwork timedArtwork(String id, DateTime createdAt, int stepMs) =>
+      StoredArtwork(
+        id: id,
+        title: id,
+        createdAt: createdAt,
+        fileName: '$id.png',
+        isFavorite: false,
+        source: 'free',
+        backgroundColor: 0xFFD2F2DC,
+        pngBytes: onePixelPng,
+        replayData: {
+          'version': 2,
+          'canvasWidth': 600.0,
+          'canvasHeight': 400.0,
+          'strokes': [
+            for (var s = 0; s < 3; s++)
+              {
+                'tool': 'crayon',
+                'layer': 'artwork',
+                'color': 0xFF110000 + s * 0x2200,
+                'width': 8.0,
+                'startedAt': createdAt.millisecondsSinceEpoch,
+                'points': [
+                  for (var p = 0; p < 14; p++)
+                    [10.0 + p * 24, 20.0 + s * 90, .5, p * stepMs],
+                ],
+              },
+          ],
+        },
+      );
 
   Future<void> pinchZoom(WidgetTester tester, Finder target) async {
     final center = tester.getCenter(target);
@@ -582,6 +627,75 @@ void main() {
     expect(find.text('孩子作品'), findsOneWidget);
     expect(find.text('语音提示与音效'), findsOneWidget);
     expect(find.text('推荐年龄'), findsOneWidget);
+    // Sample artwork carries no replay timing, so the report stays in its
+    // "keep drawing" state rather than inventing a verdict.
+    expect(find.text('成长观察'), findsOneWidget);
+    expect(find.byKey(const ValueKey('growth-report-empty')), findsOneWidget);
+    expect(find.text('隐私与数据'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('parent center can turn recording off and clear records', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('家长'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('parent-answer-19')));
+    await tester.pumpAndSettle();
+
+    final toggle = find.byKey(const ValueKey('parent-analytics-toggle'));
+    await tester.scrollUntilVisible(toggle, 200);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    // The opt-out must survive a restart, so it is persisted immediately.
+    expect((await store.load()).preferences['analyticsEnabled'], isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('parent-analytics-clear')));
+    await tester.pumpAndSettle();
+    expect(find.text('清空使用记录？'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('parent-analytics-clear-confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('使用记录已清空'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('growth report reads four dimensions from saved artwork', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    for (var i = 0; i < 4; i++) {
+      await store.saveArtwork(
+        timedArtwork('timed-$i', DateTime(2026, 8, 20 + i), 260),
+      );
+    }
+
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('家长'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('parent-answer-19')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('growth-report-empty')), findsNothing);
+    for (final id in ['control', 'color', 'composition', 'focus']) {
+      await tester.scrollUntilVisible(find.byKey(ValueKey('growth-$id')), 200);
+      expect(find.byKey(ValueKey('growth-$id')), findsOneWidget);
+    }
+    expect(find.text('画画的日子 4 天'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

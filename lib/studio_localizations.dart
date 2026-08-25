@@ -32,6 +32,28 @@ class StudioLocalizations {
     if ((match = RegExp(r'^(\d+) 分钟$').firstMatch(input)) != null) {
       return '${match!.group(1)} min';
     }
+    if ((match = RegExp(r'^(\d+) 秒$').firstMatch(input)) != null) {
+      return '${match!.group(1)} sec';
+    }
+    if ((match = RegExp(r'^画画的日子 (\d+) 天$').firstMatch(input)) != null) {
+      return '${match!.group(1)} days of drawing';
+    }
+    if ((match = RegExp(r'^累计专注 (\d+) 分钟$').firstMatch(input)) != null) {
+      return '${match!.group(1)} min of focused drawing';
+    }
+    if ((match = RegExp(r'^匀速度 (\d+) 分$').firstMatch(input)) != null) {
+      return 'Steadiness ${match!.group(1)}';
+    }
+    if ((match = RegExp(r'^用过 (\d+) 种颜色$').firstMatch(input)) != null) {
+      return '${match!.group(1)} colours used';
+    }
+    if ((match = RegExp(r'^平均铺满 (\d+)%$').firstMatch(input)) != null) {
+      return '${match!.group(1)}% of the page';
+    }
+    if ((match = RegExp(r'^单幅专注 (\d+) (秒|分钟)$').firstMatch(input)) != null) {
+      final unit = match!.group(2) == '秒' ? 'sec' : 'min';
+      return '${match.group(1)} $unit per drawing';
+    }
     if ((match = RegExp(r'^(\d+) 小时前$').firstMatch(input)) != null) {
       return '${match!.group(1)} hr ago';
     }
@@ -392,8 +414,11 @@ class StudioLocalizations {
     '自动保存失败': 'Autosave Failed',
     '编辑中': 'Editing',
     '保存中…': 'Saving…',
+    '保存中...': 'Saving...',
     '正在保存…': 'Saving…',
     '保存中': 'Saving',
+    '已保存': 'Saved',
+    '保存失败': 'Save Failed',
     '已保存到作品集': 'Saved to Gallery',
     '保存失败，请再试一次': 'Could not save. Please try again.',
     '保存失败，请检查设备存储空间': 'Could not save. Check device storage.',
@@ -690,6 +715,66 @@ class StudioLocalizations {
     '推荐年龄': 'Recommended Age',
     '课程难度': 'Lesson Difficulty',
     '太棒啦，完成得真好！': 'Wonderful! You did a great job!',
+    // Growth report
+    '成长观察': 'Growth Insights',
+    '根据孩子自己的画作生成，不与任何人比较':
+        "Built from your child's own drawings — never compared with others",
+    '再多画几幅就能看到成长观察了':
+        'A few more drawings and growth insights will appear',
+    '笔触控制力': 'Stroke Control',
+    '线条还在快慢之间摸索，这是最自然的起点':
+        'Line speed still varies a lot — the most natural place to start',
+    '开始能放慢手速去画想画的形状':
+        'Starting to slow down to draw an intended shape',
+    '运笔速度稳定，长线条也能一次画完':
+        'Steady pace; long lines are drawn in one go',
+    '快慢切换自如，已经在用速度表达质感':
+        'Shifts pace freely and uses speed to suggest texture',
+    '色彩探索': 'Colour Exploration',
+    '偏爱固定的一两支笔，先建立安全感':
+        'Prefers one or two familiar colours, building confidence first',
+    '愿意尝试新颜色，配色开始有想法':
+        'Willing to try new colours with emerging intent',
+    '色彩选择丰富，会为不同物体换色':
+        'Uses a wide palette and changes colour per object',
+    '主动搭配大量颜色，已有个人偏好':
+        'Combines many colours deliberately with clear preferences',
+    '构图意识': 'Composition Sense',
+    '画面集中在一小块，正在熟悉纸张边界':
+        'Drawing stays in one small area while learning the page edges',
+    '开始往四周延伸，愿意用更大的空间':
+        'Reaching outward and using more of the space',
+    '主体和背景都被照顾到，布局有安排':
+        'Both subject and background are considered; layout is planned',
+    '整幅画面被充分利用，构图很有主见':
+        'Uses the whole canvas with a confident sense of composition',
+    '专注坚持': 'Focus & Persistence',
+    '每次画得很短，先让画画变成开心的事':
+        'Sessions are short — keeping drawing joyful comes first',
+    '能安静画上一会儿，注意力在变长':
+        'Draws quietly for a while; attention span is growing',
+    '一幅画愿意花好几分钟慢慢完成':
+        'Happy to spend several minutes finishing one drawing',
+    '长时间投入不被打断，专注力已经很稳':
+        'Stays absorbed for long stretches; focus is well established',
+    '专注时长正在稳步变长': 'Focus time is steadily increasing',
+    '最近每幅画的时间变短了': 'Time per drawing has been getting shorter',
+    '专注时长保持稳定': 'Focus time is holding steady',
+    // Privacy and data
+    '隐私与数据': 'Privacy & Data',
+    '所有记录只保存在这台设备，从不联网上传':
+        'Everything stays on this device and is never uploaded',
+    '记录使用情况': 'Record Usage',
+    '关闭后不再记录，成长观察将停止更新':
+        'When off, nothing is recorded and growth insights stop updating',
+    '清空使用记录': 'Clear Usage Records',
+    '删除本机保存的全部使用记录，作品不受影响':
+        'Deletes all records on this device; artwork is not affected',
+    '清空使用记录？': 'Clear usage records?',
+    '删除后成长观察会重新开始积累，孩子的画作不会被删除':
+        "Growth insights will start over; your child's drawings are kept",
+    '确认清空': 'Clear',
+    '使用记录已清空': 'Usage records cleared',
   };
 }
 

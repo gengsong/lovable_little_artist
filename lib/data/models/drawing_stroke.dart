@@ -46,10 +46,16 @@ extension DrawingToolBehavior on DrawingTool {
 }
 
 class DrawingPoint {
-  const DrawingPoint(this.offset, this.pressure);
+  const DrawingPoint(this.offset, this.pressure, [this.elapsedMs = 0]);
 
   final Offset offset;
   final double pressure;
+
+  /// Milliseconds elapsed since the owning stroke started.
+  ///
+  /// Drives growth metrics (stroke speed, hesitation, focus duration).
+  /// Artwork saved before this field existed restores as 0.
+  final int elapsedMs;
 }
 
 class DrawingStroke {
@@ -59,7 +65,9 @@ class DrawingStroke {
     required this.baseWidth,
     required this.points,
     String? layerId,
-  }) : layerId = layerId ?? tool.defaultLayer.id;
+    int? startedAtMs,
+  }) : layerId = layerId ?? tool.defaultLayer.id,
+       startedAtMs = startedAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   final DrawingTool tool;
   final Color color;
@@ -67,13 +75,21 @@ class DrawingStroke {
   final List<DrawingPoint> points;
   String layerId;
 
+  /// Wall-clock epoch milliseconds when the first point was captured.
+  final int startedAtMs;
+
+  /// Time from first to last captured point. Zero for taps and legacy data.
+  int get durationMs => points.isEmpty ? 0 : points.last.elapsedMs;
+
   DrawingStroke copy() => DrawingStroke(
     tool: tool,
     color: color,
     baseWidth: baseWidth,
     layerId: layerId,
+    startedAtMs: startedAtMs,
     points: [
-      for (final point in points) DrawingPoint(point.offset, point.pressure),
+      for (final point in points)
+        DrawingPoint(point.offset, point.pressure, point.elapsedMs),
     ],
   );
 }
@@ -110,7 +126,7 @@ Map<String, Object?> draftFromStrokes(
   int? stepIndex,
   Size? canvasSize,
 }) => {
-  'version': 1,
+  'version': 2,
   'stepIndex': ?stepIndex,
   'updatedAt': DateTime.now().toUtc().toIso8601String(),
   if (canvasSize != null) 'canvasWidth': canvasSize.width,
@@ -122,9 +138,10 @@ Map<String, Object?> draftFromStrokes(
         'layer': stroke.layerId,
         'color': stroke.color.toARGB32(),
         'width': stroke.baseWidth,
+        'startedAt': stroke.startedAtMs,
         'points': [
           for (final point in stroke.points)
-            [point.offset.dx, point.offset.dy, point.pressure],
+            [point.offset.dx, point.offset.dy, point.pressure, point.elapsedMs],
         ],
       },
   ],
@@ -142,6 +159,7 @@ List<DrawingStroke> strokesFromDraft(Map<String, Object?>? draft) {
           color: Color((item['color'] as num).toInt()),
           baseWidth: (item['width'] as num).toDouble(),
           layerId: item['layer'] as String?,
+          startedAtMs: (item['startedAt'] as num?)?.toInt(),
           points: [
             for (final point in item['points'] as List<dynamic>)
               DrawingPoint(
@@ -150,6 +168,8 @@ List<DrawingStroke> strokesFromDraft(Map<String, Object?>? draft) {
                   (point[1] as num).toDouble(),
                 ),
                 (point[2] as num).toDouble(),
+                // v1 drafts stored 3 values per point and carry no timing.
+                point.length > 3 ? (point[3] as num).toInt() : 0,
               ),
           ],
         ),

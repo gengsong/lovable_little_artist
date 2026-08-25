@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.lovable_little_artist"
+    namespace = "com.lovablelittleartist.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -20,8 +20,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.lovable_little_artist"
+        // Store-facing identity. Locked once the first build is published to
+        // either store, so it must never carry the com.example placeholder.
+        applicationId = "com.lovablelittleartist.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

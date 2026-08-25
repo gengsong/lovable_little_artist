@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark mode keeps the same warm cream: the app itself has no dark theme,
+         so a dark splash would be a jarring flash before the light UI. -->
+    <color name="launch_background">#FFF9EC</color>
+</resources>

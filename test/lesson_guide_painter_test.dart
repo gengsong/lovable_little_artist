@@ -5,7 +5,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lovable_little_artist/data/models/drawing_stroke.dart';
-import 'package:lovable_little_artist/main.dart';
+import 'package:lovable_little_artist/features/drawing/native_canvas_painter.dart';
+import 'package:lovable_little_artist/features/lessons/lesson_data.dart';
+import 'package:lovable_little_artist/features/lessons/lesson_guide_painter.dart';
 
 Future<ui.Image> _render(CustomPainter painter) async {
   const size = Size(300, 300);

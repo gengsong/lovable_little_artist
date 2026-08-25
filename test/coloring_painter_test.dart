@@ -3,7 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lovable_little_artist/main.dart';
+import 'package:lovable_little_artist/features/coloring/coloring_data.dart';
+import 'package:lovable_little_artist/features/coloring/coloring_painter.dart';
 import 'package:lovable_little_artist/studio_localizations.dart';
 
 Future<ByteData> _renderColoringSheet(
