@@ -10,9 +10,13 @@ import 'package:lovable_little_artist/studio_localizations.dart';
 import 'package:lovable_little_artist/core/visual/studio_visual_identity.dart';
 import 'package:lovable_little_artist/data/models/gallery_artwork.dart';
 
+import 'package:lovable_little_artist/features/animation/theater_film_renderer.dart';
+import 'package:lovable_little_artist/features/animation/theater_gif_encoder.dart';
 import 'package:lovable_little_artist/features/animation/theater_models.dart';
 import 'package:lovable_little_artist/features/animation/theater_stage_painter.dart';
 import 'package:lovable_little_artist/features/gallery/gallery_page.dart';
+import 'package:lovable_little_artist/services/analytics_service.dart';
+import 'package:lovable_little_artist/services/gallery_export_service.dart';
 import 'package:lovable_little_artist/shared/theme/palette.dart';
 import 'package:lovable_little_artist/shared/utils/storage_guard.dart';
 import 'package:lovable_little_artist/shared/widgets/app_page.dart';
@@ -40,10 +44,13 @@ class AnimationPage extends StatefulWidget {
 class _AnimationPageState extends State<AnimationPage>
     with SingleTickerProviderStateMixin {
   static const _draftKey = 'animation-theater-project';
-  static const _actDuration = Duration(seconds: 5);
+  static const _actDuration = theaterActDuration;
 
   late final AnimationController _controller;
   final Stopwatch _recordingClock = Stopwatch();
+
+  /// Anchors the iPad/macOS share popover to the button that was tapped.
+  final GlobalKey _shareButtonKey = GlobalKey();
   Timer? _recordingTimer;
   Timer? _autosaveTimer;
   TheaterProject? _project;
@@ -53,6 +60,7 @@ class _AnimationPageState extends State<AnimationPage>
   bool _recording = false;
   bool _cinemaFinished = false;
   bool _earnedDirectorReward = false;
+  bool _exporting = false;
   int _cinemaActIndex = 0;
   int _lastPlaybackMilliseconds = 0;
 
@@ -266,6 +274,82 @@ class _AnimationPageState extends State<AnimationPage>
     _controller.forward(from: 0);
   }
 
+  Rect? _shareOrigin() {
+    final box = _shareButtonKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// Renders the three acts to a GIF and hands it to the OS share sheet.
+  ///
+  /// Share sheet rather than "save to album": the goal is a parent posting the
+  /// film into a family chat, and an extra trip through the photo library is
+  /// exactly where that intent gets lost.
+  Future<void> _shareFilm(Rect? origin) async {
+    final project = _project;
+    if (project == null || _exporting) return;
+    if (!project.acts.any((act) => act.hasPerformance)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: LocalizedText('先导演一段表演才能分享哦！')),
+      );
+      return;
+    }
+
+    _controller.stop();
+    setState(() => _exporting = true);
+    ui.Image? actor;
+    try {
+      actor = await TheaterFilmRenderer.actorImage(_selectedArtwork);
+      final film = await TheaterFilmRenderer.render(
+        project: project,
+        actor: actor,
+      );
+      final bytes = await TheaterGifEncoder.encode(film);
+      final path = await GalleryExportService.writeShareableFile(
+        bytes,
+        fileName: 'little_artist_film_'
+            '${DateTime.now().millisecondsSinceEpoch}.gif',
+      );
+      if (!mounted) return;
+      final shared = await GalleryExportService.shareFile(
+        path,
+        mimeType: 'image/gif',
+        text: context.tr('${_story.title} —— 我家小导演的作品'),
+        subject: context.tr('小小画家动画'),
+        origin: origin,
+      );
+      unawaited(
+        AnalyticsService.shared.log(
+          StudioEvent.artworkExported,
+          properties: {
+            'format': 'gif',
+            'frames': film.frames.length,
+            'bytes': bytes.length,
+            'shared': shared,
+          },
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedText(shared ? '动画已发出去啦！' : '动画已准备好，随时可以分享'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: LocalizedText('动画导出失败，请稍后再试'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      actor?.dispose();
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   void _onPlaybackTick() {
     if (_project == null || !_controller.isAnimating) return;
     final current = (_controller.value * _actDuration.inMilliseconds).round();
@@ -293,44 +377,13 @@ class _AnimationPageState extends State<AnimationPage>
     }
   }
 
-  Offset _positionAt(TheaterActProject act, int milliseconds) {
-    if (act.points.isEmpty) return const Offset(.5, .56);
-    if (act.points.length == 1 ||
-        milliseconds <= act.points.first.milliseconds) {
-      final point = act.points.first;
-      return Offset(point.x, point.y);
-    }
-    for (var index = 1; index < act.points.length; index++) {
-      final next = act.points[index];
-      if (milliseconds <= next.milliseconds) {
-        final previous = act.points[index - 1];
-        final span = math.max(1, next.milliseconds - previous.milliseconds);
-        final value = ((milliseconds - previous.milliseconds) / span).clamp(
-          0.0,
-          1.0,
-        );
-        return Offset(
-          ui.lerpDouble(previous.x, next.x, value)!,
-          ui.lerpDouble(previous.y, next.y, value)!,
-        );
-      }
-    }
-    final last = act.points.last;
-    return Offset(last.x, last.y);
-  }
+  Offset _positionAt(TheaterActProject act, int milliseconds) =>
+      theaterPositionAt(act, milliseconds);
 
   (TheaterAction, double)? _activeCueAt(
     TheaterActProject act,
     int milliseconds,
-  ) {
-    for (final cue in act.cues.reversed) {
-      final distance = (milliseconds - cue.milliseconds).abs();
-      if (distance <= 420) {
-        return (cue.action, 1 - distance / 420);
-      }
-    }
-    return null;
-  }
+  ) => theaterCueAt(act, milliseconds);
 
   Widget _actorWithAction(Widget actor, (TheaterAction, double)? cue) {
     if (cue == null) return actor;
@@ -1003,9 +1056,32 @@ class _AnimationPageState extends State<AnimationPage>
                             ),
                           ),
                           const SizedBox(height: 16),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                          // Share leads: this dialog is the one moment the film
+                          // is fresh and the child is proud of it, which is
+                          // when a parent will actually send it to family.
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 10,
+                            runSpacing: 10,
                             children: [
+                              FilledButton.icon(
+                                key: _shareButtonKey,
+                                onPressed: _exporting
+                                    ? null
+                                    : () => _shareFilm(_shareOrigin()),
+                                icon: _exporting
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.4,
+                                        ),
+                                      )
+                                    : const Icon(Icons.ios_share_rounded),
+                                label: LocalizedText(
+                                  _exporting ? '正在生成动画…' : '分享动画',
+                                ),
+                              ),
                               OutlinedButton.icon(
                                 key: const ValueKey('theater-cinema-replay'),
                                 onPressed: () {
@@ -1019,8 +1095,7 @@ class _AnimationPageState extends State<AnimationPage>
                                 icon: const Icon(Icons.replay_rounded),
                                 label: const LocalizedText('再放一遍'),
                               ),
-                              const SizedBox(width: 10),
-                              FilledButton.icon(
+                              OutlinedButton.icon(
                                 key: const ValueKey('theater-back-to-edit'),
                                 onPressed: () => setState(
                                   () => _screen = TheaterScreen.studio,

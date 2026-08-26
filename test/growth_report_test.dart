@@ -283,11 +283,49 @@ void main() {
     expect(report.totalArtworkCount, 3);
   });
 
+  test('headline is withheld until the report is ready', () {
+    final report = buildGrowthReport([artwork(id: 'a'), artwork(id: 'b')]);
+
+    expect(report.overallLevel, isNull);
+    expect(report.headline, isNull);
+  });
+
+  test('overall level follows the weakest dimension, not an average', () {
+    // Wide palette, tiny coverage: an average would hide the lagging side.
+    final report = buildGrowthReport([
+      for (var i = 0; i < 4; i++)
+        artwork(
+          id: 'mixed-$i',
+          strokes: 9,
+          spread: 8,
+          colors: const [
+            0xFF111111,
+            0xFF222222,
+            0xFF333333,
+            0xFF444444,
+            0xFF555555,
+            0xFF666666,
+            0xFF777777,
+            0xFF888888,
+            0xFF999999,
+          ],
+        ),
+    ]);
+
+    final weakest = report.dimensions
+        .map((dimension) => dimension.level.index)
+        .reduce((a, b) => a < b ? a : b);
+    expect(report.overallLevel!.index, weakest);
+    expect(report.headline, isNotNull);
+    expect(report.headline, isNotEmpty);
+  });
+
   test('empty gallery produces a safe empty report', () {
     final report = buildGrowthReport(const []);
     expect(report.isReady, isFalse);
     expect(report.activeDays, 0);
     expect(report.focusMinutes, 0);
     expect(report.trend, isNull);
+    expect(report.headline, isNull);
   });
 }

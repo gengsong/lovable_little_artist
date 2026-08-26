@@ -1,4 +1,7 @@
 
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 
@@ -272,3 +275,69 @@ class TheaterProject {
 }
 
 enum TheaterScreen { lobby, studio, cinema }
+
+/// How long one act lasts, both on stage and in an export.
+///
+/// Shared so a exported film runs at exactly the length the child rehearsed.
+const theaterActDuration = Duration(seconds: 5);
+
+/// Window either side of a cue in which its action is still animating.
+const theaterCueWindowMs = 420;
+
+/// Where the actor sits at [milliseconds], in 0..1 stage coordinates.
+///
+/// Lives here rather than in the page so on-screen playback and the exported
+/// film read from one implementation. Two copies of this interpolation would
+/// silently diverge and the shared film would no longer be what the child saw.
+Offset theaterPositionAt(TheaterActProject act, int milliseconds) {
+  if (act.points.isEmpty) return const Offset(.5, .56);
+  if (act.points.length == 1 || milliseconds <= act.points.first.milliseconds) {
+    final point = act.points.first;
+    return Offset(point.x, point.y);
+  }
+  for (var index = 1; index < act.points.length; index++) {
+    final next = act.points[index];
+    if (milliseconds <= next.milliseconds) {
+      final previous = act.points[index - 1];
+      final span = math.max(1, next.milliseconds - previous.milliseconds);
+      final value = ((milliseconds - previous.milliseconds) / span).clamp(
+        0.0,
+        1.0,
+      );
+      return Offset(
+        ui.lerpDouble(previous.x, next.x, value)!,
+        ui.lerpDouble(previous.y, next.y, value)!,
+      );
+    }
+  }
+  final last = act.points.last;
+  return Offset(last.x, last.y);
+}
+
+/// The cue playing at [milliseconds] with its 0..1 progress, or null.
+(TheaterAction, double)? theaterCueAt(TheaterActProject act, int milliseconds) {
+  for (final cue in act.cues.reversed) {
+    final distance = (milliseconds - cue.milliseconds).abs();
+    if (distance <= theaterCueWindowMs) {
+      return (cue.action, 1 - distance / theaterCueWindowMs);
+    }
+  }
+  return null;
+}
+
+/// The last moment of an act that still has something happening.
+///
+/// Used by the exporter to trim dead air off the end: a five second act whose
+/// performance stops at 1.2s would otherwise export four seconds of a frozen
+/// actor, which reads as a broken file rather than a short film.
+int theaterActContentMs(TheaterActProject act) {
+  var last = 0;
+  for (final point in act.points) {
+    if (point.milliseconds > last) last = point.milliseconds;
+  }
+  for (final cue in act.cues) {
+    final end = cue.milliseconds + theaterCueWindowMs;
+    if (end > last) last = end;
+  }
+  return last.clamp(0, theaterActDuration.inMilliseconds);
+}

@@ -134,34 +134,11 @@ class _ParentPageState extends State<ParentPage> {
     final report = buildGrowthReport(widget.artworks);
     return ListView(
       children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            ParentStat(
-              icon: Icons.schedule_rounded,
-              label: '累计使用',
-              value: _usageLabel,
-            ),
-            ParentStat(
-              icon: Icons.photo_library_rounded,
-              label: '孩子作品',
-              value: '${widget.artworkCount} 幅',
-            ),
-            ParentStat(
-              icon: Icons.menu_book_rounded,
-              label: '课程完成数',
-              value: '${widget.completedLessons} 节',
-            ),
-            ParentStat(
-              icon: Icons.favorite_rounded,
-              label: '收藏作品',
-              value: '${widget.favoriteCount} 幅',
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
+        // Growth first, counters after. Counts answer "how much did they use
+        // the app", which is not what a parent opens this page to learn.
         _growthCard(report),
+        const SizedBox(height: 16),
+        _usageCard(),
         const SizedBox(height: 16),
         _privacyCard(),
         const SizedBox(height: 16),
@@ -169,6 +146,40 @@ class _ParentPageState extends State<ParentPage> {
       ],
     );
   }
+
+  /// Raw counters, kept as supporting context below the growth report.
+  Widget _usageCard() => _card(
+    children: [
+      _sectionTitle('使用概况', '仅供参考，数量多少不代表画得好不好'),
+      const SizedBox(height: 14),
+      Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          ParentStat(
+            icon: Icons.schedule_rounded,
+            label: '累计使用',
+            value: _usageLabel,
+          ),
+          ParentStat(
+            icon: Icons.photo_library_rounded,
+            label: '孩子作品',
+            value: '${widget.artworkCount} 幅',
+          ),
+          ParentStat(
+            icon: Icons.menu_book_rounded,
+            label: '课程完成数',
+            value: '${widget.completedLessons} 节',
+          ),
+          ParentStat(
+            icon: Icons.favorite_rounded,
+            label: '收藏作品',
+            value: '${widget.favoriteCount} 幅',
+          ),
+        ],
+      ),
+    ],
+  );
 
   Widget _card({required List<Widget> children}) => Material(
     color: Colors.white,
@@ -216,6 +227,8 @@ class _ParentPageState extends State<ParentPage> {
           ],
         )
       else ...[
+        _headline(report),
+        const SizedBox(height: 16),
         for (final dimension in report.dimensions) ...[
           _GrowthRow(dimension: dimension),
           const SizedBox(height: 14),
@@ -250,6 +263,45 @@ class _ParentPageState extends State<ParentPage> {
         ),
       ],
     ],
+  );
+
+  /// The one-sentence verdict, shown above the per-dimension bars.
+  ///
+  /// Also states how many drawings it came from: a conclusion drawn from three
+  /// drawings deserves less weight than one drawn from thirty, and hiding the
+  /// sample size would make both look equally certain.
+  Widget _headline(GrowthReport report) => Container(
+    key: const ValueKey('growth-headline'),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: kOrange.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.emoji_events_rounded, color: kOrange, size: 30),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LocalizedText(
+                report.headline!,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 4),
+              LocalizedText(
+                '来自 ${report.timedArtworkCount} 幅带记录的画',
+                style: const TextStyle(color: kMuted, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
   );
 
   Widget _privacyCard() => _card(

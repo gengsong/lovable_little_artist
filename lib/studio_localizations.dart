@@ -41,6 +41,9 @@ class StudioLocalizations {
     if ((match = RegExp(r'^累计专注 (\d+) 分钟$').firstMatch(input)) != null) {
       return '${match!.group(1)} min of focused drawing';
     }
+    if ((match = RegExp(r'^来自 (\d+) 幅带记录的画$').firstMatch(input)) != null) {
+      return 'From ${match!.group(1)} drawings with recorded strokes';
+    }
     if ((match = RegExp(r'^匀速度 (\d+) 分$').firstMatch(input)) != null) {
       return 'Steadiness ${match!.group(1)}';
     }
@@ -83,6 +86,16 @@ class StudioLocalizations {
     }
     if ((match = RegExp(r'^⭐ (\d+) · 🔥 (\d+) 天$').firstMatch(input)) != null) {
       return '⭐ ${match!.group(1)} · 🔥 ${match.group(2)} days';
+    }
+    // Share caption for an exported theater film. Built by concatenation, so
+    // the dictionary cannot hold it whole.
+    const filmCaptionSuffix = ' —— 我家小导演的作品';
+    if (input.endsWith(filmCaptionSuffix)) {
+      final title = input.substring(
+        0,
+        input.length - filmCaptionSuffix.length,
+      );
+      return '${translate(title, locale)} — by my little director';
     }
     if (input.startsWith('作品详情 · ')) {
       return 'Artwork · ${translate(input.substring(7), locale)}';
@@ -692,14 +705,16 @@ class StudioLocalizations {
     '播放时使用克制的声音提示': 'Use quiet sound cues while playing',
     '轻柔背景音乐已开启': 'Gentle background music is on',
     '一键生成我的故事': 'Create My Story',
-    '保存 GIF': 'Save GIF',
-    '正在导出 GIF…': 'Exporting GIF…',
-    'GIF 导出失败，请再试一次': 'GIF export failed. Please try again.',
-    '保存 MP4': 'Save MP4',
-    'MP4 导出需要接入原生视频编码器，本版已准备故事板和 GIF 导出':
-        'MP4 export needs a native video encoder. This version has storyboard and GIF export ready.',
     '暂停动画': 'Pause Animation',
     '播放动画': 'Play Animation',
+    // Theater film sharing
+    '分享动画': 'Share Film',
+    '正在生成动画…': 'Rendering film…',
+    '先导演一段表演才能分享哦！': 'Direct a performance first, then you can share it!',
+    '动画已发出去啦！': 'Film sent!',
+    '动画已准备好，随时可以分享': 'The film is ready to share whenever you like',
+    '动画导出失败，请稍后再试': 'Film export failed. Please try again later.',
+    '小小画家动画': 'Little Artist Film',
     '请家长回答': 'For Parents',
     '12 + 7 等于多少？': 'What is 12 + 7?',
     '答案不对，请再想一想': 'Not quite. Please try again.',
@@ -717,6 +732,17 @@ class StudioLocalizations {
     '太棒啦，完成得真好！': 'Wonderful! You did a great job!',
     // Growth report
     '成长观察': 'Growth Insights',
+    '使用概况': 'Usage Overview',
+    '仅供参考，数量多少不代表画得好不好':
+        'For reference only — quantity says nothing about quality',
+    '孩子正在熟悉画笔，每一笔都是新发现':
+        'Getting used to the brush — every stroke is a discovery',
+    '孩子的表达开始有想法，正在稳步长进':
+        'Ideas are taking shape and progress is steady',
+    '孩子已经能安稳地把想画的画出来':
+        'Able to draw what they picture, calmly and reliably',
+    '孩子在自信地创作，已经有了自己的风格':
+        'Creating with confidence and a style of their own',
     '根据孩子自己的画作生成，不与任何人比较':
         "Built from your child's own drawings — never compared with others",
     '再多画几幅就能看到成长观察了':

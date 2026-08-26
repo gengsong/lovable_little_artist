@@ -53,6 +53,29 @@ class GrowthReport {
 
   final List<GrowthDimension> dimensions;
 
+  /// The weakest level across dimensions, or null before the report is ready.
+  ///
+  /// Deliberately the minimum rather than an average: an average would let a
+  /// strong colour palette mask a hand that is still finding its pace, and the
+  /// dimension a parent can actually help with is the lagging one.
+  GrowthLevel? get overallLevel => dimensions.isEmpty
+      ? null
+      : dimensions
+            .map((dimension) => dimension.level)
+            .reduce((a, b) => a.index <= b.index ? a : b);
+
+  /// One fixed sentence summarising the report, or null before it is ready.
+  ///
+  /// Parents read a headline, not four progress bars. Keeping it a fixed phrase
+  /// per level means it stays translatable and never implies a score.
+  String? get headline => switch (overallLevel) {
+    null => null,
+    GrowthLevel.emerging => '孩子正在熟悉画笔，每一笔都是新发现',
+    GrowthLevel.developing => '孩子的表达开始有想法，正在稳步长进',
+    GrowthLevel.steady => '孩子已经能安稳地把想画的画出来',
+    GrowthLevel.confident => '孩子在自信地创作，已经有了自己的风格',
+  };
+
   /// Artworks that carry per-point timing (draft version 2 and later).
   final int timedArtworkCount;
   final int totalArtworkCount;

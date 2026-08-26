@@ -46,6 +46,7 @@ dependencies:
   # Internationalization
   intl: any
   image: ^4.9.2
+  share_plus: ^13.3.0
 
 dev_dependencies:
   flutter_test:

@@ -623,14 +623,22 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('parent-answer-19')));
     await tester.pumpAndSettle();
+    // Growth first: the report must sit above the raw counters, otherwise the
+    // parent center reads as a usage meter rather than an insight page.
+    expect(find.text('成长观察'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('成长观察')).dy,
+      lessThan(tester.getTopLeft(find.text('使用概况')).dy),
+    );
     expect(find.text('累计使用'), findsOneWidget);
     expect(find.text('孩子作品'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('语音提示与音效'), 200);
     expect(find.text('语音提示与音效'), findsOneWidget);
     expect(find.text('推荐年龄'), findsOneWidget);
     // Sample artwork carries no replay timing, so the report stays in its
     // "keep drawing" state rather than inventing a verdict.
-    expect(find.text('成长观察'), findsOneWidget);
     expect(find.byKey(const ValueKey('growth-report-empty')), findsOneWidget);
+    expect(find.byKey(const ValueKey('growth-headline')), findsNothing);
     expect(find.text('隐私与数据'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -691,6 +699,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('growth-report-empty')), findsNothing);
+    expect(find.byKey(const ValueKey('growth-headline')), findsOneWidget);
+    expect(find.text('来自 4 幅带记录的画'), findsOneWidget);
     for (final id in ['control', 'color', 'composition', 'focus']) {
       await tester.scrollUntilVisible(find.byKey(ValueKey('growth-$id')), 200);
       expect(find.byKey(ValueKey('growth-$id')), findsOneWidget);
