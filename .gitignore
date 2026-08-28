@@ -48,3 +48,12 @@ app.*.map.json
 *.err
 flutter-lovable-*.png
 flutter-native-canvas-*.png
+
+# Release signing secrets - NEVER commit these
+/android/key.properties
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+ios/Runner/GoogleService-Info.plist
+android/app/google-services.json

@@ -11,6 +11,9 @@ class StudioLocalizations {
     if (exact != null) return exact;
 
     Match? match;
+    if ((match = RegExp(r'^请 (\d+) 秒后再试$').firstMatch(input)) != null) {
+      return 'Try again in ${match!.group(1)}s';
+    }
     if ((match = RegExp(r'^(\d+) 幅作品$').firstMatch(input)) != null) {
       return '${match!.group(1)} artworks';
     }
@@ -676,8 +679,11 @@ class StudioLocalizations {
     '暂停动画': 'Pause Animation',
     '播放动画': 'Play Animation',
     '请家长回答': 'For Parents',
-    '12 + 7 等于多少？': 'What is 12 + 7?',
-    '答案不对，请再想一想': 'Not quite. Please try again.',
+    '这里是家长设置，请输入算式结果继续':
+        'Parent settings ahead. Enter the answer to continue.',
+    '答案不对，已经换了一道新题': 'Incorrect. A new question has been generated.',
+    '错误次数过多，请稍后再试': 'Too many attempts. Please try again later.',
+    '确定': 'Enter',
     '累计使用': 'Total Time',
     '不足 1 分钟': 'Less than 1 min',
     '孩子作品': 'Child Artwork',

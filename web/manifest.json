@@ -1,11 +1,11 @@
 {
-    "name": "lovable_little_artist",
-    "short_name": "lovable_little_artist",
+    "name": "Lovable Little Artist",
+    "short_name": "Little Artist",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FFF9EC",
+    "theme_color": "#FF6B53",
+    "description": "A safe, ad-free drawing studio for children: free drawing, coloring, daily challenges, guided lessons, a personal gallery and an animation theater.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

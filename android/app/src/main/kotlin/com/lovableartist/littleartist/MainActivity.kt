@@ -1,4 +1,4 @@
-package com.example.lovable_little_artist
+package com.lovableartist.littleartist
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine

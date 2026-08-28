@@ -1,13 +1,23 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission
-        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
+    <!-- No permissions are declared on purpose.
+         This app stores artwork in its own sandbox and writes to the shared
+         gallery through MediaStore, which needs no runtime permission from
+         API 30 onwards. Keeping the permission list empty is a deliberate
+         choice for a children's app: Google Play Families reviewers and
+         parents both read this list.
+
+         Historically the gal plugin required
+           android.permission.WRITE_EXTERNAL_STORAGE (maxSdkVersion="29")
+         plus android:requestLegacyExternalStorage="true"
+         to write into a named album on API <= 29. Both were removed together
+         with raising minSdk to 30 (see android/app/build.gradle.kts). If you
+         ever lower minSdk below 30, you must restore both of them or album
+         export will fail on those devices. -->
 
     <application
-        android:label="Little Artist Lovable"
+        android:label="Lovable Little Artist"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
-        android:requestLegacyExternalStorage="true">
+        android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
             android:exported="true"
