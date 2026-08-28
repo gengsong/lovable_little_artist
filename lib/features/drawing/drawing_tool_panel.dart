@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import 'package:lovable_little_artist/studio_localizations.dart';
@@ -16,7 +15,9 @@ class DrawingToolPanel extends StatelessWidget {
     required this.colors,
     required this.canUndo,
     required this.canRedo,
+    required this.canClear,
     required this.isEditing,
+    required this.isSaving,
     required this.onTool,
     required this.onLayer,
     required this.onColor,
@@ -35,7 +36,9 @@ class DrawingToolPanel extends StatelessWidget {
   final List<Color> colors;
   final bool canUndo;
   final bool canRedo;
+  final bool canClear;
   final bool isEditing;
+  final bool isSaving;
   final ValueChanged<DrawingTool> onTool;
   final ValueChanged<DrawingLayer> onLayer;
   final ValueChanged<Color> onColor;
@@ -68,6 +71,10 @@ class DrawingToolPanel extends StatelessWidget {
             direction: horizontal ? Axis.horizontal : Axis.vertical,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (!horizontal) ...[
+                _CurrentToolIndicator(tool: tool, color: color, width: width),
+                const SizedBox(height: 10),
+              ],
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -142,33 +149,37 @@ class DrawingToolPanel extends StatelessWidget {
                   ToolChip(
                     icon: Icons.undo_rounded,
                     selected: false,
-                    onTap: canUndo ? onUndo : null,
+                    onTap: canUndo && !isSaving ? onUndo : null,
                     tooltip: '撤销',
                   ),
                   ToolChip(
                     icon: Icons.redo_rounded,
                     selected: false,
-                    onTap: canRedo ? onRedo : null,
+                    onTap: canRedo && !isSaving ? onRedo : null,
                     tooltip: '重做',
                   ),
                   ToolChip(
                     icon: Icons.delete_outline_rounded,
                     selected: false,
-                    onTap: onClear,
+                    onTap: canClear && !isSaving ? onClear : null,
                     tooltip: '清空',
                   ),
                   ToolChip(
                     icon: Icons.save_rounded,
                     selected: false,
-                    onTap: onSave,
-                    tooltip: isEditing ? '更新原作品' : '保存预览',
+                    onTap: isSaving ? null : onSave,
+                    tooltip: isSaving
+                        ? '正在保存…'
+                        : isEditing
+                        ? '更新原作品'
+                        : '保存预览',
                   ),
                   if (onSaveAs != null)
                     ToolChip(
                       icon: Icons.copy_rounded,
                       selected: false,
-                      onTap: onSaveAs,
-                      tooltip: '另存一份',
+                      onTap: isSaving ? null : onSaveAs,
+                      tooltip: isSaving ? '正在保存…' : '另存一份',
                     ),
                 ],
               ),
@@ -207,21 +218,46 @@ class DrawingToolPanel extends StatelessWidget {
                 runSpacing: 8,
                 alignment: WrapAlignment.center,
                 children: [
-                  for (final c in colors)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(99),
-                      onTap: () => onColor(c),
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: c,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: color == c && tool != DrawingTool.eraser
-                                ? kInk
-                                : Colors.white,
-                            width: 3,
+                  for (var index = 0; index < colors.length; index++)
+                    Semantics(
+                      button: true,
+                      selected:
+                          color == colors[index] && tool != DrawingTool.eraser,
+                      label: context.tr(_colorName(index)),
+                      child: Tooltip(
+                        message: context.tr(_colorName(index)),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(99),
+                          onTap: () => onColor(colors[index]),
+                          child: SizedBox.square(
+                            dimension: 44,
+                            child: Center(
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: colors[index],
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color:
+                                        color == colors[index] &&
+                                            tool != DrawingTool.eraser
+                                        ? kInk
+                                        : Colors.white,
+                                    width: 3,
+                                  ),
+                                ),
+                                child:
+                                    color == colors[index] &&
+                                        tool != DrawingTool.eraser
+                                    ? const Icon(
+                                        Icons.check_rounded,
+                                        size: 18,
+                                        color: Colors.white,
+                                      )
+                                    : null,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -244,6 +280,81 @@ class DrawingToolPanel extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  String _colorName(int index) => switch (index) {
+    0 => '橙色',
+    1 => '黄色',
+    2 => '绿色',
+    3 => '蓝色',
+    4 => '紫色',
+    _ => '深棕色',
+  };
+}
+
+class _CurrentToolIndicator extends StatelessWidget {
+  const _CurrentToolIndicator({
+    required this.tool,
+    required this.color,
+    required this.width,
+  });
+
+  final DrawingTool tool;
+  final Color color;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = switch (tool) {
+      DrawingTool.crayon => '蜡笔',
+      DrawingTool.watercolor => '水彩',
+      DrawingTool.marker => '马克笔',
+      DrawingTool.pencil => '铅笔',
+      DrawingTool.glow => '闪光笔',
+      DrawingTool.eraser => '橡皮',
+      DrawingTool.spray => '喷枪',
+      DrawingTool.pattern => '图案笔',
+      DrawingTool.stamp => '印章',
+      DrawingTool.sticker => '贴纸',
+      DrawingTool.fill => '填色桶',
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7EB),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: LocalizedText(
+              label,
+              style: const TextStyle(
+                color: kInk,
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+          Container(
+            width: 58,
+            height: 24,
+            alignment: Alignment.center,
+            child: Container(
+              width: 58,
+              height: width.clamp(4, 18),
+              decoration: BoxDecoration(
+                color: tool == DrawingTool.eraser ? Colors.white : color,
+                borderRadius: BorderRadius.circular(99),
+                border: tool == DrawingTool.eraser
+                    ? Border.all(color: kBrown.withValues(alpha: .28))
+                    : null,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,10 +1,31 @@
+import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lovable_little_artist/local_artist_store.dart';
 import 'package:lovable_little_artist/app/app.dart';
 import 'package:lovable_little_artist/app/widgets/studio_nav.dart';
+
+class _BlockingArtworkStore extends MemoryArtistStore {
+  final releaseSave = Completer<void>();
+  int saveArtworkCalls = 0;
+
+  @override
+  Future<void> saveArtwork(StoredArtwork artwork) async {
+    saveArtworkCalls++;
+    await releaseSave.future;
+    await super.saveArtwork(artwork);
+  }
+}
+
+class _FailingDraftLoadStore extends MemoryArtistStore {
+  @override
+  Future<Map<String, Object?>?> loadDraft(String key) async {
+    throw StateError('draft unavailable');
+  }
+}
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -342,6 +363,450 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('free-drawing-reset-view')));
     await tester.pump();
     expect(find.byKey(const ValueKey('free-drawing-reset-view')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('empty free drawing zoom does not create strokes or undo', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    await pinchZoom(tester, canvas);
+
+    final undo = find.widgetWithIcon(IconButton, Icons.undo_rounded);
+    expect(
+      find.byKey(const ValueKey('free-drawing-reset-view')),
+      findsOneWidget,
+    );
+    expect(tester.widget<IconButton>(undo).onPressed, isNull);
+
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.pump();
+    expect(find.text('先画一点东西再保存吧'), findsOneWidget);
+    expect((await store.load()).artworks, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('free drawing clear requires confirmation and remains undoable', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    final clear = find.widgetWithIcon(IconButton, Icons.delete_outline_rounded);
+    final undo = find.widgetWithIcon(IconButton, Icons.undo_rounded);
+    final redo = find.widgetWithIcon(IconButton, Icons.redo_rounded);
+    await tester.drag(canvas, const Offset(100, 50));
+    await tester.pump();
+
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('drawing-clear-cancel')), findsOneWidget);
+    expect(find.byKey(const ValueKey('drawing-clear-confirm')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('drawing-clear-cancel')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(undo).onPressed, isNotNull);
+
+    await tester.tap(undo);
+    await tester.pump();
+    expect(tester.widget<IconButton>(redo).onPressed, isNotNull);
+    await tester.tap(redo);
+    await tester.pump();
+
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawing-clear-confirm')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(undo).onPressed, isNotNull);
+
+    await tester.tap(undo);
+    await tester.pump();
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+
+    final replayData = (await store.load()).artworks.single.replayData!;
+    expect(replayData['strokes'], hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Apple Pencil drawing ignores concurrent touch gestures', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    final center = tester.getCenter(canvas);
+    final stylus = await tester.createGesture(
+      pointer: 41,
+      kind: PointerDeviceKind.stylus,
+    );
+    final touch = await tester.createGesture(
+      pointer: 42,
+      kind: PointerDeviceKind.touch,
+    );
+    await stylus.down(center - const Offset(100, 0));
+    await stylus.moveTo(center - const Offset(40, 0));
+    await tester.pump();
+
+    await touch.down(center + const Offset(80, 50));
+    await touch.moveTo(center + const Offset(140, 60));
+    await stylus.moveTo(center + const Offset(70, 0));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('free-drawing-reset-view')), findsNothing);
+
+    await touch.up();
+    await stylus.up();
+    await tester.pump();
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+
+    final replayData = (await store.load()).artworks.single.replayData!;
+    final strokes = replayData['strokes'] as List<dynamic>;
+    final stroke = (strokes.single as Map).cast<String, dynamic>();
+    final points = stroke['points'] as List<dynamic>;
+    final firstPoint = points.first as List<dynamic>;
+    final lastPoint = points.last as List<dynamic>;
+    expect(stroke['tool'], 'crayon');
+    expect(points.length, greaterThanOrEqualTo(3));
+    expect(
+      (lastPoint[0] as num).toDouble() - (firstPoint[0] as num).toDouble(),
+      greaterThan(120),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Apple Pencil takes over when a touch pointer landed first', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    final center = tester.getCenter(canvas);
+    final touch = await tester.createGesture(
+      pointer: 43,
+      kind: PointerDeviceKind.touch,
+    );
+    final stylus = await tester.createGesture(
+      pointer: 44,
+      kind: PointerDeviceKind.stylus,
+    );
+    await touch.down(center + const Offset(-110, 65));
+    await touch.moveTo(center + const Offset(-70, 65));
+    await tester.pump();
+
+    await stylus.down(center - const Offset(90, 0));
+    await stylus.moveTo(center + const Offset(80, 0));
+    await touch.moveTo(center + const Offset(120, 75));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('free-drawing-reset-view')), findsNothing);
+
+    await stylus.up();
+    await touch.up();
+    await tester.pump();
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+
+    final replayData = (await store.load()).artworks.single.replayData!;
+    final strokes = replayData['strokes'] as List<dynamic>;
+    final stroke = (strokes.single as Map).cast<String, dynamic>();
+    final points = stroke['points'] as List<dynamic>;
+    final firstPoint = points.first as List<dynamic>;
+    final lastPoint = points.last as List<dynamic>;
+    expect(points.length, greaterThanOrEqualTo(2));
+    expect(
+      (lastPoint[0] as num).toDouble() - (firstPoint[0] as num).toDouble(),
+      greaterThan(150),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('resetting a zoomed free canvas preserves drawing history', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    final undo = find.widgetWithIcon(IconButton, Icons.undo_rounded);
+    final redo = find.widgetWithIcon(IconButton, Icons.redo_rounded);
+    await tester.drag(canvas, const Offset(90, 45));
+    await tester.pump();
+    await tester.tap(undo);
+    await tester.pump();
+    expect(tester.widget<IconButton>(undo).onPressed, isNull);
+    expect(tester.widget<IconButton>(redo).onPressed, isNotNull);
+
+    await pinchZoom(tester, canvas);
+    await tester.tap(find.byKey(const ValueKey('free-drawing-reset-view')));
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('free-drawing-reset-view')), findsNothing);
+    expect(tester.widget<IconButton>(undo).onPressed, isNull);
+    expect(tester.widget<IconButton>(redo).onPressed, isNotNull);
+
+    await tester.tap(redo);
+    await tester.pump();
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+
+    final replayData = (await store.load()).artworks.single.replayData!;
+    expect(replayData['strokes'], hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('saved free drawing is not restored as a new draft', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    await tester.drag(canvas, const Offset(100, 50));
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+    expect((await store.load()).artworks, hasLength(1));
+
+    await tester.tap(find.text('首页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final undo = find.widgetWithIcon(IconButton, Icons.undo_rounded);
+    expect(find.text('已恢复上次自动保存的草稿'), findsNothing);
+    expect(tester.widget<IconButton>(undo).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('manual save ends a pending autosave indicator', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byKey(const ValueKey('free-drawing-canvas')),
+      const Offset(100, 50),
+    );
+    await tester.pump();
+    expect(find.text('自动保存中…'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+
+    expect((await store.load()).artworks, hasLength(1));
+    expect(find.text('自动保存中…'), findsNothing);
+    expect(find.text('自动保存已开启'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selecting a saved sticker without moving keeps draft deleted', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    final center = tester.getCenter(canvas);
+    await tester.tap(find.byTooltip('贴纸'));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+    expect(await store.loadDraft('free-drawing'), isNull);
+
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 800));
+
+    expect(await store.loadDraft('free-drawing'), isNull);
+    expect((await store.load()).artworks, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('draft load failure unblocks free drawing', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = _FailingDraftLoadStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('自动保存失败'), findsOneWidget);
+    await tester.drag(
+      find.byKey(const ValueKey('free-drawing-canvas')),
+      const Offset(100, 50),
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('保存预览'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+
+    expect((await store.load()).artworks, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('free drawing disables repeated saves while exporting', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = _BlockingArtworkStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byKey(const ValueKey('free-drawing-canvas')),
+      const Offset(100, 50),
+    );
+    await tester.pump();
+
+    final save = find.widgetWithIcon(IconButton, Icons.save_rounded);
+    await tester.tap(save);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pump();
+
+    expect(store.saveArtworkCalls, 1);
+    expect(tester.widget<IconButton>(save).onPressed, isNull);
+    expect(find.byTooltip('正在保存…'), findsOneWidget);
+    await tester.tap(save);
+    await tester.pump();
+    expect(store.saveArtworkCalls, 1);
+
+    store.releaseSave.complete();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+    expect((await store.load()).artworks, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cleared free drawing stays cleared after immediately leaving', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryArtistStore();
+    await tester.pumpWidget(LittleArtistVerseApp(store: store));
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('free-drawing-canvas'));
+    await tester.drag(canvas, const Offset(100, 50));
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.tap(
+      find.widgetWithIcon(IconButton, Icons.delete_outline_rounded),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawing-clear-confirm')));
+    await tester.pump();
+    await tester.tap(find.text('首页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自由画画'));
+    await tester.pumpAndSettle();
+
+    final undo = find.widgetWithIcon(IconButton, Icons.undo_rounded);
+    expect(find.text('已恢复上次自动保存的草稿'), findsNothing);
+    expect(tester.widget<IconButton>(undo).onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
 

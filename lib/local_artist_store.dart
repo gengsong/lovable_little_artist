@@ -158,6 +158,7 @@ class LocalArtistStore implements ArtistStore {
   int _nextArtworkNumber = 1;
   Map<String, Object?> _preferences = {};
   Future<void> _stateWrites = Future.value();
+  Future<void> _draftOperations = Future.value();
 
   Future<Directory?> _ensureRoot() async {
     if (_root != null) return _root;
@@ -296,35 +297,46 @@ class LocalArtistStore implements ArtistStore {
   }
 
   @override
-  Future<Map<String, Object?>?> loadDraft(String key) async {
-    final root = await _ensureRoot();
-    if (root == null) return null;
-    final file = File('${root.path}/drafts/${_safeKey(key)}.json');
-    if (!await file.exists()) return null;
-    try {
-      return (jsonDecode(await file.readAsString()) as Map<String, dynamic>)
-          .cast<String, Object?>();
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<Map<String, Object?>?> loadDraft(String key) =>
+      _queueDraftOperation(() async {
+        final root = await _ensureRoot();
+        if (root == null) return null;
+        final file = File('${root.path}/drafts/${_safeKey(key)}.json');
+        if (!await file.exists()) return null;
+        try {
+          return (jsonDecode(await file.readAsString()) as Map<String, dynamic>)
+              .cast<String, Object?>();
+        } catch (_) {
+          return null;
+        }
+      });
 
   @override
-  Future<void> saveDraft(String key, Map<String, Object?> draft) async {
-    final root = await _ensureRoot();
-    if (root == null) return;
-    await _writeJsonAtomic(
-      File('${root.path}/drafts/${_safeKey(key)}.json'),
-      draft,
-    );
-  }
+  Future<void> saveDraft(String key, Map<String, Object?> draft) =>
+      _queueDraftOperation(() async {
+        final root = await _ensureRoot();
+        if (root == null) return;
+        await _writeJsonAtomic(
+          File('${root.path}/drafts/${_safeKey(key)}.json'),
+          draft,
+        );
+      });
 
   @override
-  Future<void> deleteDraft(String key) async {
+  Future<void> deleteDraft(String key) => _queueDraftOperation(() async {
     final root = await _ensureRoot();
     if (root == null) return;
     final file = File('${root.path}/drafts/${_safeKey(key)}.json');
     if (await file.exists()) await file.delete();
+  });
+
+  Future<T> _queueDraftOperation<T>(Future<T> Function() operation) {
+    final queued = _draftOperations.then((_) => operation());
+    _draftOperations = queued.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return queued;
   }
 
   Future<void> _writeState(Directory root) {

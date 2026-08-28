@@ -50,6 +50,10 @@ class _DrawPageState extends State<DrawPage> {
   final _undoStack = <List<DrawingStroke>>[];
   final _redoStack = <List<DrawingStroke>>[];
   final _activePointers = <int, Offset>{};
+  final _activePointerKinds = <int, ui.PointerDeviceKind>{};
+  final _ignoredPointers = <int>{};
+  final _stylusPointers = <int>{};
+  List<DrawingStroke>? _pendingStrokeHistory;
   DrawingStroke? _activeStroke;
   int? _activePointer;
   int _strokeStartMs = 0;
@@ -71,7 +75,13 @@ class _DrawPageState extends State<DrawPage> {
   DrawSaveStatus _saveStatus = DrawSaveStatus.idle;
   Timer? _autosaveTimer;
   Timer? _savedIndicatorTimer;
-  bool _draftRestored = false;
+  Future<void> _draftWrites = Future.value();
+  int _draftRevision = 0;
+  int _strokeRevision = 0;
+  int _restoreGeneration = 0;
+  bool _draftDirty = false;
+  bool _restoringDraft = true;
+  bool _savingPreview = false;
 
   bool get _canUndo => _undoStack.isNotEmpty;
   bool get _canRedo => _redoStack.isNotEmpty;
@@ -90,7 +100,7 @@ class _DrawPageState extends State<DrawPage> {
   void dispose() {
     _autosaveTimer?.cancel();
     _savedIndicatorTimer?.cancel();
-    if (_strokes.isNotEmpty) ignoreStorageError(_persistDraft());
+    if (_draftDirty) ignoreStorageError(_persistDraft());
     super.dispose();
   }
 
@@ -103,21 +113,43 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   Future<void> _restoreDraft() async {
-    final draft =
-        await widget.store.loadDraft(_draftKey) ??
-        widget.editingArtwork?.replayData;
-    if (!mounted) return;
+    final generation = ++_restoreGeneration;
+    final draftKey = _draftKey;
+    final editingReplay = widget.editingArtwork?.replayData;
+    if (mounted && !_restoringDraft) {
+      setState(() => _restoringDraft = true);
+    }
+    Map<String, Object?>? savedDraft;
+    var restoreFailed = false;
+    try {
+      savedDraft = await widget.store.loadDraft(draftKey);
+    } catch (_) {
+      restoreFailed = true;
+    }
+    final draft = savedDraft ?? editingReplay;
+    if (!mounted || generation != _restoreGeneration) return;
     final restored = strokesFromDraft(draft);
     setState(() {
       _strokes
         ..clear()
         ..addAll(restored);
-      _draftRestored = restored.isNotEmpty;
       _undoStack.clear();
       _redoStack.clear();
+      _pendingStrokeHistory = null;
       _selectedStickerIndex = null;
+      _activePointers.clear();
+      _activePointerKinds.clear();
+      _ignoredPointers.clear();
+      _stylusPointers.clear();
+      _activeStroke = null;
+      _activePointer = null;
+      _draftRevision = 0;
+      _strokeRevision++;
+      _draftDirty = false;
+      _restoringDraft = false;
+      if (restoreFailed) _saveStatus = DrawSaveStatus.error;
     });
-    if (_draftRestored) {
+    if (savedDraft != null && restored.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -132,22 +164,43 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   void _scheduleAutosave() {
+    _draftRevision++;
+    _draftDirty = true;
     _autosaveTimer?.cancel();
     _setSaveStatus(DrawSaveStatus.saving);
-    _autosaveTimer = Timer(AppConstants.autosaveDelay, _persistDraft);
+    _autosaveTimer = Timer(
+      AppConstants.autosaveDelay,
+      () => unawaited(_persistDraft()),
+    );
   }
 
   Future<void> _persistDraft() async {
-    try {
-      if (_strokes.isEmpty) {
-        await widget.store.deleteDraft(_draftKey);
-        _setSaveStatus(DrawSaveStatus.idle);
-        return;
+    final revision = _draftRevision;
+    final draftKey = _draftKey;
+    final draft = _strokes.isEmpty ? null : draftFromStrokes(_copyStrokes());
+    final operation = _draftWrites.then((_) async {
+      if (draft == null) {
+        await widget.store.deleteDraft(draftKey);
+      } else {
+        await widget.store.saveDraft(draftKey, draft);
       }
-      await widget.store.saveDraft(_draftKey, draftFromStrokes(_strokes));
-      _setSaveStatus(DrawSaveStatus.saved);
+    });
+    _draftWrites = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    try {
+      await operation;
+      if (revision == _draftRevision && draftKey == _draftKey) {
+        _draftDirty = false;
+        _setSaveStatus(
+          draft == null ? DrawSaveStatus.idle : DrawSaveStatus.saved,
+        );
+      }
     } catch (_) {
-      _setSaveStatus(DrawSaveStatus.error);
+      if (revision == _draftRevision && draftKey == _draftKey) {
+        _setSaveStatus(DrawSaveStatus.error);
+      }
     }
   }
 
@@ -169,18 +222,38 @@ class _DrawPageState extends State<DrawPage> {
   ];
 
   void _rememberHistory() {
+    _pendingStrokeHistory = null;
     _undoStack.add(_copyStrokes());
     if (_undoStack.length > 80) _undoStack.removeAt(0);
     _redoStack.clear();
   }
 
+  void _stageStrokeHistory() {
+    _pendingStrokeHistory ??= _copyStrokes();
+  }
+
+  void _commitStrokeHistory() {
+    final snapshot = _pendingStrokeHistory;
+    if (snapshot == null) return;
+    _undoStack.add(snapshot);
+    if (_undoStack.length > 80) _undoStack.removeAt(0);
+    _redoStack.clear();
+    _pendingStrokeHistory = null;
+  }
+
+  void _discardStrokeHistory() {
+    _pendingStrokeHistory = null;
+  }
+
   void _restoreHistorySnapshot(List<DrawingStroke> snapshot) {
+    _strokeRevision++;
     _strokes
       ..clear()
       ..addAll([for (final stroke in snapshot) stroke.copy()]);
     _selectedStickerIndex = null;
     _activeStroke = null;
     _activePointer = null;
+    _discardStrokeHistory();
     _movingSticker = false;
     _lastStickerPosition = null;
   }
@@ -218,6 +291,7 @@ class _DrawPageState extends State<DrawPage> {
     final delta = canvasPosition - previous;
     final stroke = _strokes[index];
     setState(() {
+      _strokeRevision++;
       for (var i = 0; i < stroke.points.length; i++) {
         final point = stroke.points[i];
         stroke.points[i] = DrawingPoint(
@@ -243,15 +317,21 @@ class _DrawPageState extends State<DrawPage> {
     if (_stickerGestureStartDistance == null) {
       _stickerGestureStartDistance = distance;
       _stickerStartWidth = _strokes[index].baseWidth;
+      return;
     }
+    final startDistance = math.max(1, _stickerGestureStartDistance!);
+    final nextWidth = (_stickerStartWidth * distance / startDistance).clamp(
+      8.0,
+      48.0,
+    );
+    if ((nextWidth - _strokes[index].baseWidth).abs() < .15) return;
     if (!_stickerHistoryCaptured) {
       _rememberHistory();
       _stickerHistoryCaptured = true;
     }
-    final startDistance = math.max(1, _stickerGestureStartDistance!);
     setState(() {
-      _strokes[index].baseWidth =
-          (_stickerStartWidth * distance / startDistance).clamp(8.0, 48.0);
+      _strokeRevision++;
+      _strokes[index].baseWidth = nextWidth;
     });
   }
 
@@ -267,13 +347,14 @@ class _DrawPageState extends State<DrawPage> {
   void _cancelActiveStrokeForViewportGesture() {
     final stroke = _activeStroke;
     setState(() {
-      if (stroke != null && stroke.points.length <= 1) {
-        _strokes.remove(stroke);
-      } else {
-        simplifyStrokeInPlace(stroke);
+      if (stroke != null) _strokeRevision++;
+      if (stroke != null) _strokes.remove(stroke);
+      if (_selectedStickerIndex != null && !_movingSticker) {
+        _selectedStickerIndex = null;
       }
       _activePointer = null;
       _activeStroke = null;
+      _discardStrokeHistory();
     });
   }
 
@@ -299,6 +380,7 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   void _resetCanvasView() {
+    if (_activePointers.isNotEmpty) return;
     setState(() {
       _canvasView = _canvasView.reset();
       _gestureStartDistance = null;
@@ -306,9 +388,56 @@ class _DrawPageState extends State<DrawPage> {
     });
   }
 
+  void _letStylusTakeOver() {
+    final touchPointers = [
+      for (final entry in _activePointerKinds.entries)
+        if (entry.value == ui.PointerDeviceKind.touch) entry.key,
+    ];
+    if (touchPointers.isEmpty) return;
+
+    final activeTouch =
+        _activePointer != null && touchPointers.contains(_activePointer);
+    final changedSticker =
+        activeTouch && _movingSticker && _stickerHistoryCaptured;
+    for (final pointer in touchPointers) {
+      _activePointers.remove(pointer);
+      _activePointerKinds.remove(pointer);
+      _ignoredPointers.add(pointer);
+    }
+    _gestureStartDistance = null;
+    _gestureStartCenter = null;
+    _stickerGestureStartDistance = null;
+
+    if (!activeTouch) return;
+    if (_movingSticker) {
+      setState(() {
+        _activePointer = null;
+        _movingSticker = false;
+        _lastStickerPosition = null;
+        _stickerHistoryCaptured = false;
+      });
+      if (changedSticker) _scheduleAutosave();
+      return;
+    }
+    _cancelActiveStrokeForViewportGesture();
+  }
+
   void _startStroke(PointerDownEvent event) {
-    if (_isPalmTouch(event)) return;
+    if (_restoringDraft || _savingPreview) {
+      _ignoredPointers.add(event.pointer);
+      return;
+    }
+    if (event.kind == ui.PointerDeviceKind.touch &&
+        (_stylusPointers.isNotEmpty || _isPalmTouch(event))) {
+      _ignoredPointers.add(event.pointer);
+      return;
+    }
+    if (_isStylus(event.kind)) {
+      _stylusPointers.add(event.pointer);
+      _letStylusTakeOver();
+    }
     _activePointers[event.pointer] = event.localPosition;
+    _activePointerKinds[event.pointer] = event.kind;
     if (_activePointers.length > 1) {
       if (_selectedStickerIndex != null && _movingSticker) {
         _stickerGestureStartDistance = null;
@@ -334,7 +463,7 @@ class _DrawPageState extends State<DrawPage> {
         return;
       }
     }
-    _rememberHistory();
+    _stageStrokeHistory();
     _strokeStartMs = DateTime.now().millisecondsSinceEpoch;
     final stroke = DrawingStroke(
       tool: _tool,
@@ -347,20 +476,18 @@ class _DrawPageState extends State<DrawPage> {
       points: [DrawingPoint(canvasPosition, _pressure(event), 0)],
     );
     setState(() {
+      _strokeRevision++;
       _activePointer = event.pointer;
       _selectedStickerIndex = _tool == DrawingTool.sticker
           ? _strokes.length
           : null;
-      _activeStroke = _tool.isDiscrete ? null : stroke;
+      _activeStroke = stroke;
       _strokes.add(stroke);
     });
-    if (_tool.isDiscrete) {
-      _activePointer = null;
-      _scheduleAutosave();
-    }
   }
 
   void _extendStroke(PointerMoveEvent event) {
+    if (_ignoredPointers.contains(event.pointer)) return;
     _activePointers[event.pointer] = event.localPosition;
     if (_activePointers.length > 1) {
       if (_selectedStickerIndex != null && _movingSticker) {
@@ -374,7 +501,8 @@ class _DrawPageState extends State<DrawPage> {
       _moveSelectedSticker(_toCanvasPosition(event.localPosition));
       return;
     }
-    if (event.pointer != _activePointer || _tool.isDiscrete) {
+    if (event.pointer != _activePointer ||
+        _activeStroke?.tool.isDiscrete == true) {
       return;
     }
     final point = DrawingPoint(
@@ -386,11 +514,20 @@ class _DrawPageState extends State<DrawPage> {
     if (stroke == null || !_shouldAppendPoint(stroke, point, event.kind)) {
       return;
     }
-    setState(() => stroke.points.add(point));
+    setState(() {
+      _strokeRevision++;
+      stroke.points.add(point);
+    });
   }
 
   void _endStroke(PointerEvent event) {
+    if (_ignoredPointers.remove(event.pointer)) {
+      _stylusPointers.remove(event.pointer);
+      return;
+    }
+    _stylusPointers.remove(event.pointer);
     _activePointers.remove(event.pointer);
+    _activePointerKinds.remove(event.pointer);
     if (_activePointers.length < 2) {
       _gestureStartDistance = null;
       _gestureStartCenter = null;
@@ -398,28 +535,44 @@ class _DrawPageState extends State<DrawPage> {
     } else {
       _beginViewportGesture();
     }
+    if (_movingSticker &&
+        _activePointer != null &&
+        _activePointers.length == 1) {
+      final pointerPosition = _activePointers[_activePointer];
+      if (pointerPosition != null) {
+        _lastStickerPosition = _toCanvasPosition(pointerPosition);
+      }
+    }
     if (event.pointer != _activePointer) return;
     if (_movingSticker) {
+      final contentChanged = _stickerHistoryCaptured;
       _activePointer = null;
       _movingSticker = false;
       _lastStickerPosition = null;
       _stickerHistoryCaptured = false;
-      _scheduleAutosave();
+      if (contentChanged) _scheduleAutosave();
       return;
     }
-    setState(() => simplifyStrokeInPlace(_activeStroke));
-    _activePointer = null;
-    _activeStroke = null;
+    setState(() {
+      _strokeRevision++;
+      if (_activeStroke?.tool.isDiscrete != true) {
+        simplifyStrokeInPlace(_activeStroke);
+      }
+      _commitStrokeHistory();
+      _activePointer = null;
+      _activeStroke = null;
+    });
     _scheduleAutosave();
   }
 
   bool _isPalmTouch(PointerDownEvent event) {
-    if (event.kind == ui.PointerDeviceKind.stylus ||
-        event.kind == ui.PointerDeviceKind.invertedStylus) {
-      return false;
-    }
+    if (event.kind != ui.PointerDeviceKind.touch) return false;
     return event.radiusMajor >= 30 || event.radiusMinor >= 24;
   }
+
+  bool _isStylus(ui.PointerDeviceKind kind) =>
+      kind == ui.PointerDeviceKind.stylus ||
+      kind == ui.PointerDeviceKind.invertedStylus;
 
   bool _shouldAppendPoint(
     DrawingStroke stroke,
@@ -450,7 +603,7 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   void _undo() {
-    if (!_canUndo) return;
+    if (!_canUndo || _activePointers.isNotEmpty || _savingPreview) return;
     setState(() {
       _redoStack.add(_copyStrokes());
       _restoreHistorySnapshot(_undoStack.removeLast());
@@ -459,7 +612,7 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   void _redo() {
-    if (!_canRedo) return;
+    if (!_canRedo || _activePointers.isNotEmpty || _savingPreview) return;
     setState(() {
       _undoStack.add(_copyStrokes());
       _restoreHistorySnapshot(_redoStack.removeLast());
@@ -467,10 +620,33 @@ class _DrawPageState extends State<DrawPage> {
     _scheduleAutosave();
   }
 
-  void _clear() {
-    if (_strokes.isEmpty) return;
+  Future<void> _clear() async {
+    if (_strokes.isEmpty || _activePointers.isNotEmpty || _savingPreview) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const LocalizedText('清空这张画吗？'),
+        content: const LocalizedText('清空后还可以用“撤销”找回来。'),
+        actions: [
+          TextButton(
+            key: const ValueKey('drawing-clear-cancel'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const LocalizedText('继续画'),
+          ),
+          FilledButton(
+            key: const ValueKey('drawing-clear-confirm'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const LocalizedText('清空'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     _rememberHistory();
     setState(() {
+      _strokeRevision++;
       _strokes.clear();
       _selectedStickerIndex = null;
     });
@@ -478,6 +654,7 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   Future<void> _savePreview({bool saveAsCopy = false}) async {
+    if (_savingPreview || _restoringDraft || _activePointers.isNotEmpty) return;
     if (_strokes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -490,50 +667,65 @@ class _DrawPageState extends State<DrawPage> {
     final boundary =
         _canvasKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null) return;
-    final image = await boundary.toImage(
-      pixelRatio: AppConstants.exportPixelRatio,
-    );
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (!mounted) return;
-    if (data == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: LocalizedText('保存失败，请再试一次')));
-      return;
-    }
-    final bytes = data.buffer.asUint8List(
-      data.offsetInBytes,
-      data.lengthInBytes,
-    );
+    setState(() => _savingPreview = true);
+    final saveRevision = _draftRevision;
+    final draftKey = _draftKey;
+    ui.Image? image;
     try {
-      final replayData = draftFromStrokes(_strokes, canvasSize: boundary.size);
+      image = await boundary.toImage(pixelRatio: AppConstants.exportPixelRatio);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (!mounted) return;
+      if (data == null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: LocalizedText('保存失败，请再试一次')));
+        return;
+      }
+      final bytes = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      final replayData = draftFromStrokes(
+        _copyStrokes(),
+        canvasSize: boundary.size,
+      );
       if (_isEditing && !saveAsCopy) {
         await widget.onUpdated(widget.editingArtwork!, bytes, replayData);
       } else {
         await widget.onSaved(bytes, replayData);
       }
-      await widget.store.deleteDraft(_draftKey);
+      _autosaveTimer?.cancel();
+      await _draftWrites;
+      if (saveRevision == _draftRevision && draftKey == _draftKey) {
+        await widget.store.deleteDraft(draftKey);
+        _draftDirty = false;
+        _setSaveStatus(DrawSaveStatus.idle);
+      } else if (_draftDirty) {
+        unawaited(_persistDraft());
+      }
+      if (!mounted) return;
+      final sizeKb = (data.lengthInBytes / 1024).round();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedText(
+            _isEditing && !saveAsCopy
+                ? '已更新原作品'
+                : sizeKb > 0
+                ? '已保存到作品集，约 $sizeKb KB'
+                : '已保存到作品集',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: LocalizedText('保存失败，请检查设备存储空间')));
-      return;
+    } finally {
+      image?.dispose();
+      if (mounted) setState(() => _savingPreview = false);
     }
-    if (!mounted) return;
-    final sizeKb = (data.lengthInBytes / 1024).round();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: LocalizedText(
-          _isEditing && !saveAsCopy
-              ? '已更新原作品'
-              : sizeKb > 0
-              ? '已保存到作品集，约 $sizeKb KB'
-              : '已保存到作品集',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
   }
 
   @override
@@ -560,7 +752,9 @@ class _DrawPageState extends State<DrawPage> {
             colors: colors,
             canUndo: _canUndo,
             canRedo: _canRedo,
+            canClear: _strokes.isNotEmpty,
             isEditing: _isEditing,
+            isSaving: _savingPreview,
             onTool: (tool) => setState(() => _tool = tool),
             onLayer: (layer) => setState(() => _activeLayer = layer),
             onColor: (color) => setState(() {
@@ -577,22 +771,22 @@ class _DrawPageState extends State<DrawPage> {
 
           final drawingSurface = ClipRRect(
             borderRadius: BorderRadius.circular(30),
-            child: Listener(
-              key: const ValueKey('free-drawing-canvas'),
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: _startStroke,
-              onPointerMove: _extendStroke,
-              onPointerUp: _endStroke,
-              onPointerCancel: _endStroke,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(30),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Transform.translate(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Listener(
+                  key: const ValueKey('free-drawing-canvas'),
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: _startStroke,
+                  onPointerMove: _extendStroke,
+                  onPointerUp: _endStroke,
+                  onPointerCancel: _endStroke,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(30),
+                    ),
+                    child: Transform.translate(
                       offset: _canvasView.offset,
                       child: Transform.scale(
                         scale: _canvasView.scale,
@@ -605,32 +799,46 @@ class _DrawPageState extends State<DrawPage> {
                               borderRadius: BorderRadius.circular(30),
                             ),
                             child: CustomPaint(
-                              painter: NativeCanvasPainter(strokes: _strokes),
+                              painter: NativeCanvasPainter(
+                                strokes: _strokes,
+                                revision: _strokeRevision,
+                              ),
                               child: const SizedBox.expand(),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    if (_canvasView.scale > 1.01)
-                      Positioned(
-                        right: 14,
-                        top: 14,
-                        child: Material(
-                          color: const Color(0xFFFFF8D9).withValues(alpha: .94),
-                          borderRadius: BorderRadius.circular(99),
-                          child: IconButton(
-                            key: const ValueKey('free-drawing-reset-view'),
-                            tooltip: context.tr('复位画布'),
-                            onPressed: _resetCanvasView,
-                            icon: const Icon(Icons.center_focus_strong_rounded),
-                            color: kBrown,
-                          ),
+                  ),
+                ),
+                if (_canvasView.scale > 1.01)
+                  Positioned(
+                    right: 14,
+                    top: 14,
+                    child: Material(
+                      color: const Color(0xFFFFF8D9).withValues(alpha: .94),
+                      borderRadius: BorderRadius.circular(99),
+                      child: IconButton(
+                        key: const ValueKey('free-drawing-reset-view'),
+                        tooltip: context.tr('复位画布'),
+                        onPressed: _resetCanvasView,
+                        icon: const Icon(Icons.center_focus_strong_rounded),
+                        color: kBrown,
+                      ),
+                    ),
+                  ),
+                if (_restoringDraft)
+                  const Positioned.fill(
+                    child: AbsorbPointer(
+                      child: ColoredBox(
+                        color: Color(0x99FFFFFF),
+                        child: Center(
+                          child: CircularProgressIndicator(color: kOrange),
                         ),
                       ),
-                  ],
-                ),
-              ),
+                    ),
+                  ),
+              ],
             ),
           );
           final canvas = Stack(
@@ -639,9 +847,11 @@ class _DrawPageState extends State<DrawPage> {
               Positioned(
                 left: 16,
                 top: 16,
-                child: DrawStatusPill(
-                  status: _saveStatus,
-                  isEditing: _isEditing,
+                child: IgnorePointer(
+                  child: DrawStatusPill(
+                    status: _saveStatus,
+                    isEditing: _isEditing,
+                  ),
                 ),
               ),
             ],

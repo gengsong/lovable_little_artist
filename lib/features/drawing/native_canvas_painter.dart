@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 
 import 'package:lovable_little_artist/data/models/drawing_stroke.dart';
 
-
 class NativeCanvasPainter extends CustomPainter {
-  NativeCanvasPainter({required this.strokes, this.guide});
+  NativeCanvasPainter({required this.strokes, this.guide, this.revision});
 
   final List<DrawingStroke> strokes;
   final CustomPainter? guide;
+  final int? revision;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -22,6 +22,13 @@ class NativeCanvasPainter extends CustomPainter {
     guide?.paint(canvas, size);
 
     for (final layer in DrawingLayer.values) {
+      final hasVisibleStroke = strokes.any(
+        (stroke) =>
+            stroke.points.isNotEmpty &&
+            stroke.tool != DrawingTool.fill &&
+            DrawingLayer.byId(stroke.layerId) == layer,
+      );
+      if (!hasVisibleStroke) continue;
       canvas.saveLayer(Offset.zero & size, Paint());
       for (final stroke in strokes) {
         if (stroke.points.isEmpty) continue;
@@ -340,5 +347,8 @@ class NativeCanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant NativeCanvasPainter oldDelegate) => true;
+  bool shouldRepaint(covariant NativeCanvasPainter oldDelegate) {
+    if (revision == null || oldDelegate.revision == null) return true;
+    return revision != oldDelegate.revision || guide != oldDelegate.guide;
+  }
 }
