@@ -87,6 +87,24 @@ void main() {
     await tester.pump();
   }
 
+  /// 通过家长门。题目每次随机生成，测试必须读题再算，不能硬编码答案。
+  /// 这正是 Apple Kids Category 要求的效果：没有可背下来的固定操作序列。
+  Future<void> passParentGate(WidgetTester tester) async {
+    final question = tester
+        .widget<Text>(find.byKey(const ValueKey('parent-gate-question')))
+        .data!;
+    final match = RegExp(r'^(\d+) \+ (\d+) = \?$').firstMatch(question);
+    expect(match, isNotNull, reason: 'unexpected gate question: $question');
+    final answer = int.parse(match!.group(1)!) + int.parse(match.group(2)!);
+
+    for (final digit in answer.toString().split('')) {
+      await tester.tap(find.byKey(ValueKey('parent-key-$digit')));
+      await tester.pump();
+    }
+    await tester.tap(find.byKey(const ValueKey('parent-key-submit')));
+    await tester.pumpAndSettle();
+  }
+
   setUp(() {
     binding.platformDispatcher.localeTestValue = const Locale('zh');
     binding.platformDispatcher.localesTestValue = const [Locale('zh')];
@@ -197,8 +215,7 @@ void main() {
     await tester.tap(find.text('Parents'));
     await tester.pumpAndSettle();
     expectNoChineseText();
-    await tester.tap(find.byKey(const ValueKey('parent-answer-19')));
-    await tester.pumpAndSettle();
+    await passParentGate(tester);
     expect(find.text('Display Language'), findsOneWidget);
     expect(find.text('Follow System'), findsOneWidget);
     expectNoChineseText();
@@ -1084,10 +1101,10 @@ void main() {
     await tester.pumpWidget(LittleArtistVerseApp(store: MemoryArtistStore()));
     await tester.tap(find.text('家长'));
     await tester.pumpAndSettle();
-    expect(find.text('12 + 7 等于多少？'), findsOneWidget);
+    expect(find.byKey(const ValueKey('parent-gate-question')), findsOneWidget);
+    expect(find.byKey(const ValueKey('parent-key-submit')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('parent-answer-19')));
-    await tester.pumpAndSettle();
+    await passParentGate(tester);
     // Growth first: the report must sit above the raw counters, otherwise the
     // parent center reads as a usage meter rather than an insight page.
     expect(find.text('成长观察'), findsOneWidget);
@@ -1120,8 +1137,7 @@ void main() {
     await tester.pumpWidget(LittleArtistVerseApp(store: store));
     await tester.tap(find.text('家长'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('parent-answer-19')));
-    await tester.pumpAndSettle();
+    await passParentGate(tester);
 
     final toggle = find.byKey(const ValueKey('parent-analytics-toggle'));
     await tester.scrollUntilVisible(toggle, 200);
@@ -1160,8 +1176,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('家长'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('parent-answer-19')));
-    await tester.pumpAndSettle();
+    await passParentGate(tester);
 
     expect(find.byKey(const ValueKey('growth-report-empty')), findsNothing);
     expect(find.byKey(const ValueKey('growth-headline')), findsOneWidget);
@@ -1171,6 +1186,62 @@ void main() {
       expect(find.byKey(ValueKey('growth-$id')), findsOneWidget);
     }
     expect(find.text('画画的日子 4 天'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('parent gate randomises the question and blocks brute force', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1133, 744);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    String currentQuestion() => tester
+        .widget<Text>(find.byKey(const ValueKey('parent-gate-question')))
+        .data!;
+
+    await tester.pumpWidget(LittleArtistVerseApp(store: MemoryArtistStore()));
+    await tester.tap(find.text('家长'));
+    await tester.pumpAndSettle();
+
+    // 题目必须是两位数进位加法：目标年龄（3-8 岁）无法心算。
+    final first = currentQuestion();
+    final parsed = RegExp(r'^(\d+) \+ (\d+) = \?$').firstMatch(first);
+    expect(parsed, isNotNull);
+    final left = int.parse(parsed!.group(1)!);
+    final right = int.parse(parsed.group(2)!);
+    expect(left, greaterThanOrEqualTo(11));
+    expect(right, greaterThanOrEqualTo(11));
+    expect((left % 10) + (right % 10), greaterThanOrEqualTo(10));
+
+    // 没有候选答案按钮可供试探，只有数字键盘。
+    expect(find.byKey(const ValueKey('parent-key-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('parent-key-9')), findsOneWidget);
+
+    // 答错一次后立刻换题，试错法无法逼近答案。
+    final wrong = (left + right + 1).toString();
+    for (final digit in wrong.split('')) {
+      await tester.tap(find.byKey(ValueKey('parent-key-$digit')));
+      await tester.pump();
+    }
+    await tester.tap(find.byKey(const ValueKey('parent-key-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('累计使用'), findsNothing);
+    expect(currentQuestion(), isNot(first));
+
+    // 连续三次答错触发冷却，键盘消失。
+    // 正确答案必然 >= 22（两位数进位加法），所以输入 "1" 一定是错的。
+    // 这里用定长 pump 而非 pumpAndSettle：冷却是每秒 tick 的 Timer，
+    // pumpAndSettle 会把 30 秒全部走完，冷却状态就观察不到了。
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await tester.tap(find.byKey(const ValueKey('parent-key-1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('parent-key-submit')));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(const ValueKey('parent-gate-lockout')), findsOneWidget);
+    expect(find.byKey(const ValueKey('parent-key-submit')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

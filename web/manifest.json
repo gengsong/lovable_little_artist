@@ -1,11 +1,11 @@
 {
-    "name": "可爱小画家",
-    "short_name": "小画家",
+    "name": "Lovable Little Artist",
+    "short_name": "Little Artist",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#FFF9EC",
     "theme_color": "#FF6B53",
-    "description": "面向 3-8 岁孩子的离线绘画工作室：自由画板、填色、每日挑战、引导课程与动画剧院，全部数据留在本机。",
+    "description": "A safe, ad-free drawing studio for children: free drawing, coloring, daily challenges, guided lessons, a personal gallery and an animation theater.",
     "orientation": "landscape",
     "prefer_related_applications": false,
     "icons": [

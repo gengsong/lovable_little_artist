@@ -1,7 +1,7 @@
 # 隐私政策 · Privacy Policy
 
 **应用名称**：可爱小画家（Lovable Little Artist）
-**包名 / Bundle ID**：`com.lovablelittleartist.app`
+**包名 / Bundle ID**：`com.lovableartist.littleartist`
 **生效日期**：2026 年 8 月 25 日
 **最近更新**：2026 年 8 月 25 日
 
@@ -11,7 +11,7 @@
 
 ### 一句话结论
 
-可爱小画家**不采集、不上传、不共享任何个人信息**。App 不含任何网络请求代码，孩子的画作与使用记录全部保存在设备本机。
+可爱小画家不会把任何个人信息上传给开发者。App 不请求开发者服务器，孩子的画作与使用记录默认保存在设备本机；只有用户主动保存到相册或通过系统分享面板分享动画时，所选内容才会交给操作系统处理。
 
 ### 我们不做什么
 
@@ -54,7 +54,7 @@ App 从不**读取**相册中已有的照片。
 
 ### 面向儿童
 
-本 App 面向 3–8 岁儿童设计，遵循以下原则：不采集儿童个人信息、无社交功能、无用户生成内容分享通道、无外部链接跳转、无广告。因此不涉及 COPPA / GDPR-K 所规范的儿童数据处理行为。
+本 App 面向 3–8 岁儿童设计，遵循以下原则：不采集儿童个人信息、无内置社区或用户互动、无广告。动画仅能由用户主动调起系统分享面板；应用开发者不会接收分享内容。若按 Apple 儿童类目送审，该入口仍需先接入家长门。
 
 ### 变更与联系
 
@@ -68,7 +68,7 @@ App 从不**读取**相册中已有的照片。
 
 ### In one line
 
-Lovable Little Artist **collects, transmits, and shares nothing**. The app contains no networking code. Every drawing and usage record stays in the device's own app container.
+Lovable Little Artist sends no personal information to the developer and calls no developer-operated server. Drawings and usage records stay on the device by default; selected content is handed to the operating system only when a user explicitly saves it to Photos or shares a film through the system share sheet.
 
 ### What we do not do
 
@@ -111,7 +111,7 @@ The app never **reads** existing photos.
 
 ### Children
 
-Designed for ages 3–8. No personal data collection, no social features, no user-generated-content sharing, no outbound links, no advertising. Accordingly, no COPPA / GDPR-K regulated processing of children's data takes place.
+Designed for ages 3–8. There is no personal-data collection, built-in community, user interaction, or advertising. A film can be shared only when the user explicitly opens the operating-system share sheet; the developer never receives the shared content. Before a Kids Category submission, that action must also be placed behind the parental gate.
 
 ### Changes and contact
 

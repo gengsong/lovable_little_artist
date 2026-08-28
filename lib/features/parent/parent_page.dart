@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -62,10 +63,108 @@ class ParentPage extends StatefulWidget {
 }
 
 class _ParentPageState extends State<ParentPage> {
+  static const int _maxAttempts = 3;
+  static const int _lockoutSeconds = 30;
+
+  final math.Random _random = math.Random();
+
   bool _verified = false;
+  bool _challengeInitialized = false;
+  late int _left;
+  late int _right;
+  String _input = '';
+  int _failedAttempts = 0;
+  int _lockoutRemaining = 0;
+  Timer? _lockoutTimer;
 
   AnalyticsService get _analytics =>
       widget.analytics ?? AnalyticsService.shared;
+
+  @override
+  void initState() {
+    super.initState();
+    _rollChallenge();
+  }
+
+  @override
+  void dispose() {
+    _lockoutTimer?.cancel();
+    super.dispose();
+  }
+
+  void _rollChallenge() {
+    final previousLeft = _challengeInitialized ? _left : null;
+    final previousRight = _challengeInitialized ? _right : null;
+    do {
+      _left = 11 + _random.nextInt(39);
+      _right = 11 + _random.nextInt(39);
+      final unitsSum = (_left % 10) + (_right % 10);
+      if (unitsSum < 10) {
+        _right += 10 - unitsSum;
+      }
+    } while (_left == previousLeft && _right == previousRight);
+    _challengeInitialized = true;
+    _input = '';
+  }
+
+  int get _expectedAnswer => _left + _right;
+
+  bool get _locked => _lockoutRemaining > 0;
+
+  void _appendDigit(String digit) {
+    if (_locked || _input.length >= 3) return;
+    setState(() => _input += digit);
+  }
+
+  void _clearInput() {
+    if (_locked || _input.isEmpty) return;
+    setState(() => _input = '');
+  }
+
+  void _submitAnswer() {
+    if (_locked || _input.isEmpty) return;
+    if (int.tryParse(_input) == _expectedAnswer) {
+      _lockoutTimer?.cancel();
+      setState(() {
+        _failedAttempts = 0;
+        _verified = true;
+      });
+      return;
+    }
+
+    _failedAttempts += 1;
+    final tooMany = _failedAttempts >= _maxAttempts;
+    setState(() {
+      _rollChallenge();
+      if (tooMany) {
+        _failedAttempts = 0;
+        _startLockout();
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: LocalizedText(tooMany ? '错误次数过多，请稍后再试' : '答案不对，已经换了一道新题'),
+      ),
+    );
+  }
+
+  void _startLockout() {
+    _lockoutRemaining = _lockoutSeconds;
+    _lockoutTimer?.cancel();
+    _lockoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _lockoutRemaining -= 1;
+        if (_lockoutRemaining <= 0) {
+          timer.cancel();
+          _rollChallenge();
+        }
+      });
+    });
+  }
 
   String get _usageLabel {
     final minutes = widget.usageSeconds ~/ 60;
@@ -82,53 +181,161 @@ class _ParentPageState extends State<ParentPage> {
   }
 
   Widget _gate() => Center(
-    child: Container(
-      width: 430,
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(34),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.verified_user_rounded, size: 54, color: kBrown),
-          const SizedBox(height: 14),
-          const LocalizedText(
-            '请家长回答',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 6),
-          const LocalizedText(
-            '12 + 7 等于多少？',
-            style: TextStyle(color: kMuted, fontSize: 16),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (final answer in [17, 19, 21]) ...[
-                FilledButton.tonal(
-                  key: ValueKey('parent-answer-$answer'),
-                  onPressed: () {
-                    if (answer == 19) {
-                      setState(() => _verified = true);
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: LocalizedText('答案不对，请再想一想')),
-                      );
-                    }
-                  },
-                  child: LocalizedText('$answer'),
+    child: SingleChildScrollView(
+      child: Container(
+        width: 430,
+        padding: const EdgeInsets.all(28),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(34),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.verified_user_rounded, size: 54, color: kBrown),
+            const SizedBox(height: 14),
+            const LocalizedText(
+              '请家长回答',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 6),
+            const LocalizedText(
+              '这里是家长设置，请输入算式结果继续',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, fontSize: 14),
+            ),
+            const SizedBox(height: 16),
+            if (_locked)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: LocalizedText(
+                  '请 $_lockoutRemaining 秒后再试',
+                  key: const ValueKey('parent-gate-lockout'),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: kOrange,
+                  ),
                 ),
-                const SizedBox(width: 10),
-              ],
+              )
+            else ...[
+              Text(
+                '$_left + $_right = ?',
+                key: const ValueKey('parent-gate-question'),
+                style: const TextStyle(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w900,
+                  color: kInk,
+                  letterSpacing: 1.5,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                key: const ValueKey('parent-gate-input'),
+                height: 56,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: kBg,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: kPeach, width: 2),
+                ),
+                child: Text(
+                  _input.isEmpty ? '—' : _input,
+                  style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w900,
+                    color: _input.isEmpty ? kMuted : kInk,
+                    letterSpacing: 4,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              _keypad(),
             ],
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
+
+  Widget _keypad() {
+    Widget key(String label, {VoidCallback? onTap, Color? color}) => SizedBox(
+      width: 108,
+      height: 54,
+      child: FilledButton.tonal(
+        key: ValueKey('parent-key-$label'),
+        onPressed: onTap,
+        style: FilledButton.styleFrom(
+          backgroundColor: color,
+          padding: EdgeInsets.zero,
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+        ),
+      ),
+    );
+
+    return Column(
+      children: [
+        for (final row in const [
+          ['1', '2', '3'],
+          ['4', '5', '6'],
+          ['7', '8', '9'],
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (final digit in row) ...[
+                  key(digit, onTap: () => _appendDigit(digit)),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 108,
+              height: 54,
+              child: FilledButton.tonal(
+                key: const ValueKey('parent-key-clear'),
+                onPressed: _input.isEmpty ? null : _clearInput,
+                style: FilledButton.styleFrom(padding: EdgeInsets.zero),
+                child: const Icon(Icons.backspace_rounded, size: 20),
+              ),
+            ),
+            const SizedBox(width: 8),
+            key('0', onTap: () => _appendDigit('0')),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 108,
+              height: 54,
+              child: FilledButton(
+                key: const ValueKey('parent-key-submit'),
+                onPressed: _input.isEmpty ? null : _submitAnswer,
+                style: FilledButton.styleFrom(
+                  backgroundColor: kOrange,
+                  padding: EdgeInsets.zero,
+                ),
+                child: const LocalizedText(
+                  '确定',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _dashboard() {
     final report = buildGrowthReport(widget.artworks);
@@ -411,10 +618,8 @@ class _ParentPageState extends State<ParentPage> {
           value: widget.ageGroup,
           items: ['3-5岁', '6-8岁', '9-12岁']
               .map(
-                (value) => DropdownMenuItem(
-                  value: value,
-                  child: LocalizedText(value),
-                ),
+                (value) =>
+                    DropdownMenuItem(value: value, child: LocalizedText(value)),
               )
               .toList(),
           onChanged: (value) {
@@ -432,10 +637,8 @@ class _ParentPageState extends State<ParentPage> {
           value: widget.difficulty,
           items: ['入门', '进阶', '挑战']
               .map(
-                (value) => DropdownMenuItem(
-                  value: value,
-                  child: LocalizedText(value),
-                ),
+                (value) =>
+                    DropdownMenuItem(value: value, child: LocalizedText(value)),
               )
               .toList(),
           onChanged: (value) {

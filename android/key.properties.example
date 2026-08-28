@@ -1,0 +1,22 @@
+# Release signing credentials for the Android app.
+#
+# 1. Copy this file to android/key.properties
+# 2. Generate an upload keystore (keep it OUT of the repo, back it up somewhere safe):
+#
+#      keytool -genkey -v \
+#        -keystore ~/lovable-little-artist-upload.jks \
+#        -storetype JKS \
+#        -keyalg RSA -keysize 2048 -validity 10000 \
+#        -alias upload
+#
+# 3. Fill in the four values below.
+#
+# WARNING: losing this keystore means you can never ship an update to the same
+# Google Play listing again (unless Play App Signing is enabled). Back it up.
+
+storePassword=<the store password you typed during keytool>
+keyPassword=<the key password you typed during keytool>
+keyAlias=upload
+# Absolute path is safest. On Windows use forward slashes, e.g.
+# storeFile=C:/Users/EDY/keys/lovable-little-artist-upload.jks
+storeFile=<absolute path to your .jks file>
